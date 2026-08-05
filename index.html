@@ -42,7 +42,18 @@
   </div>
 
   <script>
+    // Si la page est restaurée depuis le bfcache (back/forward cache) au lieu
+    // d'être vraiment rechargée, le script ne se réexécuterait pas et aucune
+    // nouvelle requête ne serait envoyée. On force un rechargement complet
+    // dans ce cas précis.
+    window.addEventListener("pageshow", function (event) {
+      if (event.persisted) {
+        location.reload();
+      }
+    });
+
     const WEBHOOK_URL = "https://webhook.homey.app/64a9518aa5485c5103ec1022/door-open";
+    const COOLDOWN_MS = 4000; // ignore un second déclenchement dans les 4 secondes
 
     function setStatus(icon, label, sub) {
       document.getElementById("icon").textContent = icon;
@@ -50,17 +61,27 @@
       document.getElementById("sub").textContent = sub;
     }
 
-    // mode "no-cors" : la requête part bien vers Homey, mais on ne peut pas
-    // lire le contenu de la réponse depuis le navigateur (limitation CORS).
-    // On ne peut donc pas confirmer via le code que le flow Homey a réussi,
-    // seulement que la commande a été envoyée.
-    fetch(WEBHOOK_URL, { method: "GET", mode: "no-cors" })
-      .then(() => {
-        setStatus("✅", "Commande envoyée", "La porte devrait s'ouvrir");
-      })
-      .catch(() => {
-        setStatus("⚠️", "Erreur réseau", "Vérifiez votre connexion et réessayez");
-      });
+    const lastCall = Number(sessionStorage.getItem("lastDoorCall") || 0);
+    const now = Date.now();
+
+    if (now - lastCall < COOLDOWN_MS) {
+      // Probable double chargement de page (préchargement navigateur, double tap, etc.)
+      // On n'envoie pas de deuxième requête.
+      setStatus("✅", "Déjà envoyé", "Requête ignorée (double appel évité)");
+    } else {
+      sessionStorage.setItem("lastDoorCall", String(now));
+      // mode "no-cors" : la requête part bien vers Homey, mais on ne peut pas
+      // lire le contenu de la réponse depuis le navigateur (limitation CORS).
+      // On ne peut donc pas confirmer via le code que le flow Homey a réussi,
+      // seulement que la commande a été envoyée.
+      fetch(WEBHOOK_URL, { method: "GET", mode: "no-cors" })
+        .then(() => {
+          setStatus("✅", "Commande envoyée", "La porte devrait s'ouvrir");
+        })
+        .catch(() => {
+          setStatus("⚠️", "Erreur réseau", "Vérifiez votre connexion et réessayez");
+        });
+    }
 
     // Sécurité : si rien ne se passe après quelques secondes (ex: pas de réseau),
     // on l'indique quand même à l'utilisateur.
